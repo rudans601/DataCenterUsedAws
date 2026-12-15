@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 import streamlit as st
 
 from app.observation_ui import replay_upload, show_saved
+from app import runbook_ui
 
 from app.incidents_ui import show_timeline
 from app.scenario_ui import lab_busy, run_local
@@ -267,6 +268,8 @@ def render(directory):
     env = "eks" if os.getenv("KUBEOPS_EKS_LAB") == "1" else "kind"
     st.caption(f"{env.upper()} demo/api의 단일 실험 1회가 1건입니다. 행은 독립 HTTP 실측 정답, 열은 에이전트 판정입니다.")
     all_rows = report_rows(directory, environment=env)
+    if env == "kind":
+        runbook_ui.render(directory, all_rows)
     protocol = st.radio("평가 버전", [PROTOCOL, LEGACY_PROTOCOL], horizontal=True,
                         format_func=lambda v: "탐지·조치·복구" if v == PROTOCOL else "기존 탐지 기록")
     rows = [r for r in all_rows if r["protocol"] == protocol]

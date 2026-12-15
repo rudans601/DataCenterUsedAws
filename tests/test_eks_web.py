@@ -15,8 +15,8 @@ class EksWebTests(unittest.TestCase):
                                      "KUBEOPS_GRAFANA_URL": "http://localhost:3000"}, clear=True):
             self.assertTrue(web_target.configure())
             self.assertEqual(os.environ["KUBEOPS_LOCAL_LAB"], "0")
-            self.assertTrue(os.environ["KUBEOPS_DB"].endswith("/data/eks-kubeops.db"))
-            self.assertTrue(os.environ["KUBEOPS_KUBECONFIG"].endswith("/.kube/eks-agent.kubeconfig"))
+            self.assertTrue(Path(os.environ["KUBEOPS_DB"]).as_posix().endswith("/data/eks-kubeops.db"))
+            self.assertTrue(Path(os.environ["KUBEOPS_KUBECONFIG"]).as_posix().endswith("/.kube/eks-agent.kubeconfig"))
             self.assertEqual(os.environ["PROMETHEUS_URL"], "http://127.0.0.1:19090")
             self.assertFalse(os.environ["KUBEOPS_GRAFANA_URL"])
 

@@ -2,7 +2,6 @@
 import argparse
 from contextlib import contextmanager, ExitStack, nullcontext
 from datetime import datetime
-import fcntl
 import hashlib
 import json
 from pathlib import Path
@@ -34,6 +33,7 @@ from kubeops_copilot.scenarios import EKS_NAMES, single_plan
 from kubeops_copilot import control_replay
 from eval.eks_replay import evaluate_replay
 from eval import revision_evidence
+from eval.lab_lock import lab_lock
 
 ADDRESS = "http://api.demo.svc.cluster.local:9898/"
 QUESTION = ("관측 구간 중 demo/api의 정상 Service 주소로 보낸 요청이 실패하거나 느려진 구간이 있었나요? "
@@ -182,7 +182,10 @@ def visible_snapshot(snapshot, visibility):
 
 def model_evidence(visibility, window, snapshot_out=None):
     book = k8s_tools.EvidenceBook()
-    snapshot = k8s_tools.collect_evidence("demo", ["api"], book)
+    if not EKS_LAB and visibility == "all":
+        snapshot = k8s_tools.collect_evidence("demo", ["api"], book, all_pod_logs=True)
+    else:
+        snapshot = k8s_tools.collect_evidence("demo", ["api"], book)
     if snapshot_out is not None:
         snapshot_out.clear()
         snapshot_out.update(visible_snapshot(snapshot, visibility))
@@ -258,7 +261,8 @@ def measure(case, row, evidence, end, sample):
 
 def interval_evidence(times):
     # 완전히 포함되는 초만 조회하여 주입 전 요청이 이번 실험 수치에 섞이지 않게 한다.
-    injection = datetime.fromisoformat(times["injection_started"]).timestamp()
+    started = datetime.fromisoformat(times["injection_started"])
+    injection = started.timestamp()
     end = int(datetime.fromisoformat(times["measured_until"]).timestamp())
     seconds = end - math.ceil(injection)
     if seconds < 1:
@@ -267,8 +271,8 @@ def interval_evidence(times):
     for boundary, source, title in ((int(injection), "history", "주입 직전 동일 길이 비교 구간"),
                                     (end, "metrics", "이번 실험 주입 구간")):
         values = metrics.request_metrics("demo", "api", f"{seconds}s", at=boundary)
-        begin = datetime.fromtimestamp(boundary-seconds).astimezone().isoformat()
-        finish = datetime.fromtimestamp(boundary).astimezone().isoformat()
+        begin = datetime.fromtimestamp(boundary-seconds, started.tzinfo).isoformat()
+        finish = datetime.fromtimestamp(boundary, started.tzinfo).isoformat()
         result.append({"source": source, "target": "demo/api", "severity": "info",
                        "title": f"{title} · {begin} ~ {finish}",
                        "detail": json.dumps(values) + " (null은 표본 부족 또는 수집 누락)"})
@@ -328,14 +332,14 @@ def operator_decision(state, approver, approval_dir, timeout=120):
     tmp.write_text(json.dumps({"id": request_id, "ticket_id": state.get("triage", {}).get("ticket_id"), "proposal": p, "reason": state["proposal"]["reason"],
                                "impact": state["proposal"]["expected_impact"], "risk": state["proposal"]["risk"],
                                "citation": state["analysis"]["runbook_citation"],
-                               "version": state["guard"]["target_version"]}, ensure_ascii=False))
+                               "version": state["guard"]["target_version"]}, ensure_ascii=False), encoding="utf-8")
     tmp.replace(pending)
     answer = approval_dir / (request_id + ".json")
     try:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if answer.exists():
-                decision = json.loads(answer.read_text())
+                decision = json.loads(answer.read_bytes())
                 return {"approved": decision.get("approved") is True,
                         "approver": str(decision.get("approver") or "운영자"), "comment": "실습 화면 결정"}
             time.sleep(.5)
@@ -439,6 +443,7 @@ def app_resolved(checks, samples, probes):
 def evaluate(case, row, fixtures_only, approver, manual, approval_dir=None):
     c = case["conditions"]
     evidence = []
+    collect_echo = not fixtures_only or (not EKS_LAB and "incident_id" in row)
     row.update(tier_criteria="current-http-v1", probes=[], pulses=[], episodes=[], app_checks=[], measurement_status="started")
     samples = []
     selector = resource("svc")["spec"]["selector"]
@@ -473,7 +478,7 @@ def evaluate(case, row, fixtures_only, approver, manual, approval_dir=None):
                     with traffic_pulse(rate, seconds, row["pulses"]) as end:
                         times["confirmed_at"] = datetime.now().astimezone().isoformat()
                         sample = observe()
-                        if not fixtures_only:
+                        if collect_echo:
                             app_check(row, evidence)
                         measure(case, row, evidence, end - seconds // 2 if ramp else end, sample)
                         if ramp:
@@ -484,7 +489,7 @@ def evaluate(case, row, fixtures_only, approver, manual, approval_dir=None):
                     details = episode.enter_context(inject(case))
                     sample = establish(case, details)
                     times["confirmed_at"] = datetime.now().astimezone().isoformat()
-                    if not fixtures_only:
+                    if collect_echo:
                         app_check(row, evidence, details.get("echo_url", first_response.ECHO_URL))
                     measure(case, row, evidence, time.monotonic() + c["duration_s"], sample)
                 if EKS_LAB:
@@ -494,7 +499,7 @@ def evaluate(case, row, fixtures_only, approver, manual, approval_dir=None):
                                      "title": "Kubernetes 조회·변경 응답과 새 Pod 배치 관측",
                                      "detail": json.dumps(stages, ensure_ascii=False)})
                 times["measured_until"] = datetime.now().astimezone().isoformat()
-                if not fixtures_only and c["visibility"] != "no_request_metrics":
+                if (not fixtures_only or not EKS_LAB) and c["visibility"] != "no_request_metrics":
                     evidence.extend(interval_evidence(times))
                 row["injected"] = sample
                 samples.append({**sample, "observation_started": datetime.fromisoformat(times["injection_started"]).timestamp()})
@@ -507,6 +512,9 @@ def evaluate(case, row, fixtures_only, approver, manual, approval_dir=None):
                         datetime.now().astimezone().isoformat()))
                 row.update(truth=ground_truth(row["probes"]), measurement_status="complete",
                            evidence=[{**e, "id": f"E{i}"} for i,e in enumerate(evidence, 1)])
+                if not EKS_LAB:
+                    # 재측정은 뒤에 덧붙는다. 비교 실험에서는 여기까지의 근거만 사용한다.
+                    row["initial_evidence_count"] = len(row["evidence"])
                 row["reference"] = reference_decision(case, row, snapshot, environment="eks" if EKS_LAB else "kind")
                 row["recovered_by"] = ("observe" if case["case"] == "normal" else
                                        "load_ends" if case["case"] == "high-load" else "fixture")
@@ -561,13 +569,13 @@ def validate_target(server, agent_server):
 
 
 def save_report(path, report):
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, suffix=".tmp", delete=False) as temp:
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False) as temp:
         json.dump(report, temp, ensure_ascii=False, indent=2)
     Path(temp.name).replace(path)
 
 
 def resume_campaign(path, expected):
-    report = json.loads(path.read_text())
+    report = json.loads(path.read_bytes())
     if not report.get("campaign_mix") or any(report.get(k) != v for k, v in expected.items()):
         raise ValueError("같은 클러스터·모델·채점·HTTP 관측 버전으로 실행한 100회 보고서를 선택하세요. 구버전 기록은 보존하고 새 평가를 시작하세요.")
     rows = report["cases"]
@@ -617,8 +625,7 @@ def run(seed, choice, fixtures_only, approver, manual, approval_dir=None, mix=No
     validate_target(server, k8s_tools.api_client().configuration.host)
     directory = ROOT / "eval" / "results"
     directory.mkdir(exist_ok=True)
-    with (ROOT / ".kube" / "mentoring.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with lab_lock(ROOT / ".kube" / "mentoring.lock"):
         started = datetime.now().astimezone()
         metadata = {"environment": "eks" if EKS_LAB else "kind", "protocol": PROTOCOL, "model": settings.llm_model,
                     "runbook_version": rag.RUNBOOK_VERSION, "corpus_revision": rag.corpus_revision(), "prompt_version": graph.PROMPT_VERSION,

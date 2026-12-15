@@ -1,5 +1,4 @@
 """로컬 장애 사례 생성과 실측 기록을 표시하는 Streamlit 탭."""
-import fcntl
 import json
 import os
 import secrets
@@ -11,6 +10,7 @@ from pathlib import Path
 import streamlit as st
 
 from app.incidents_ui import publish_decision, show_timeline
+from eval.lab_lock import lab_lock
 from kubeops_copilot import incidents
 from kubeops_copilot.config import ROOT
 from kubeops_copilot.campaign import DEFAULT_MIX, campaign_plan
@@ -109,11 +109,10 @@ def show_report(report):
 
 def lab_busy():
     try:
-        with (ROOT / ".kube" / "mentoring.lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with lab_lock(ROOT / ".kube" / "mentoring.lock"):
+            return False
     except BlockingIOError:
         return True
-    return False
 
 
 def run_local(seed=None, case=None, diagnose=True, manual=False, mix=None, *, resume=None):
@@ -132,8 +131,9 @@ def run_local(seed=None, case=None, diagnose=True, manual=False, mix=None, *, re
             args.append("--fixtures-only")
         if manual:
             args.append("--wait-operator")
-    with (directory / "progress").open("w") as log:
-        process = subprocess.Popen(args, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, text=True)
+    with (directory / "progress").open("w", encoding="utf-8") as log:
+        process = subprocess.Popen(args, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, text=True,
+                                   env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"})
     st.session_state.lab_run = (work, process)
 
 
@@ -141,7 +141,7 @@ def run_local(seed=None, case=None, diagnose=True, manual=False, mix=None, *, re
 def live_experiment():
     work, process = st.session_state.lab_run
     directory = Path(work.name)
-    lines = (directory / "progress").read_text(errors="replace").splitlines()
+    lines = (directory / "progress").read_text(encoding="utf-8", errors="replace").splitlines()
     progress = [line for line in lines if line.startswith(("실행 ", "복원 대기", "단계 "))]
     if process.poll() is not None:
         reports = [line[7:] for line in lines if line.startswith("REPORT ")]
@@ -164,7 +164,7 @@ def live_experiment():
         show_timeline(incidents.timeline(identifiers[-1]))
     pending = directory / "pending.json"
     try:
-        request = json.loads(pending.read_text())
+        request = json.loads(pending.read_bytes())
     except FileNotFoundError:
         return
     answer = directory / (request["id"] + ".json")
@@ -197,6 +197,8 @@ def render():
     preview = None
     valid = True
     if selected == "campaign":
+        if not eks:
+            st.caption("전체 로그·지표를 제공합니다. API 요청 지표 누락은 개별 실험과 14종 묶음에서만 재현합니다.")
         cols = st.columns(4)
         mix = {t: col.number_input(f"{IMPACTS[t]} (%)", min_value=0, max_value=100, value=v, key="mix_" + t)
                for col, (t, v) in zip(cols, DEFAULT_MIX.items())}
@@ -252,11 +254,13 @@ def render():
                 st.caption("정상 준비 이후의 계획입니다. Pod 준비와 증상 확인에 걸리는 시간은 실측 기록에 남습니다.")
                 st.code("\n".join(single_timeline(case)), language="text")
         if local:
-            diagnose = st.checkbox("에이전트 진단도 실행", value=True)
+            diagnose = st.checkbox("에이전트 진단도 실행", value=eks or name != "campaign")
             manual = name != "campaign" and diagnose and st.checkbox("사람에게 인계된 Service 연결 문제는 직접 복원 대기 (최대 120초)")
             button = batch_title + " 실행" if batch else ("관측 기록 재생" if case.get("mode") else "이 상황을 실습 클러스터에서 재현")
             if name == "campaign":
                 button = "100회 실습 평가 실행"
+                if not eks:
+                    st.caption("런북 비교용으로 수집할 때는 진단을 끄고 실행하세요. 완료 후 혼동행렬에서 저장된 관측을 재판정할 수 있습니다.")
                 st.caption("진단을 켜면 매 회차 모델이 위험 등급과 처리 방식을 판정하며 모델 호출 비용이 발생합니다. 사람의 승인이나 직접 복구를 기다리지 않고 회차별 판정을 혼동행렬에 저장합니다.")
             if st.button(button,
                          disabled="lab_run" in st.session_state):

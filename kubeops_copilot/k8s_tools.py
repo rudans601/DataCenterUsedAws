@@ -302,7 +302,7 @@ def _diff(newer: dict, older: dict) -> list[str]:
     return changes
 
 
-def collect_evidence(ns: str, targets: list[str] | None, book: EvidenceBook) -> dict:
+def collect_evidence(ns: str, targets: list[str] | None, book: EvidenceBook, *, all_pod_logs=False) -> dict:
     """대상 네임스페이스의 상태를 모아 근거를 만든다. 화면용 원본 데이터도 함께 돌려준다."""
     deps = list_deployments(ns)
     pods = list_pods(ns)
@@ -378,12 +378,16 @@ def collect_evidence(ns: str, targets: list[str] | None, book: EvidenceBook) -> 
                 for e in related[:8]
             ), esev)
 
-        # 4) 문제 Pod 로그 (최대 2개)
-        troubled = [p for p in dpods if (p["restarts"] > 0 or not p["ready"]) and not p["terminating"]][:2]
-        for p in troubled:
-            previous = p["restarts"] > 0
-            book.add("logs", target, f"{p['name']} 로그{' (재시작 전 컨테이너)' if previous else ''}",
-                     pod_logs(ns, p["name"], previous=previous), "warning")
+        # 4) 로컬 평가에서는 정상 Pod 로그도 수집해 장애 시점과 비교한다.
+        active = [p for p in dpods if not p["terminating"]]
+        selected = active if all_pod_logs else [p for p in active if p["restarts"] or not p["ready"]][:2]
+        for p in selected:
+            if p["restarts"]:
+                book.add("logs", target, f"{p['name']} 로그 (재시작 전 컨테이너)",
+                         pod_logs(ns, p["name"], previous=True), "warning")
+            if all_pod_logs or not p["restarts"]:
+                book.add("logs", target, f"{p['name']} 로그", pod_logs(ns, p["name"]),
+                         "info" if p["ready"] else "warning")
 
         # 5) 배포 이력
         hist = rollout_history(ns, name)[:3]

@@ -25,7 +25,7 @@ def publish_decision(directory, request, accepted, actor):
         json.dump({"approved": accepted, "approver": actor}, tmp, ensure_ascii=False)
     try:
         try:
-            if json.loads((directory / "pending.json").read_text())["id"] != request["id"]:
+            if json.loads((directory / "pending.json").read_bytes())["id"] != request["id"]:
                 return False
             os.link(tmp.name, directory / (request["id"] + ".json"))
             return True

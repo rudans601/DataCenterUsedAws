@@ -81,7 +81,10 @@ class TicketTests(unittest.TestCase):
     def test_operator_closes_manual_ticket_from_inbox_with_a_note(self):
         from streamlit.testing.v1 import AppTest
         number = incidents.issue("inbox", "사람 인계", "서비스 경로 확인", {})
-        app = AppTest.from_string("import streamlit as st\nfrom app.incidents_ui import inbox\nst.session_state.approver='Lee'\ninbox()").run()
+        app = AppTest.from_string(
+            "import streamlit as st\nfrom app.incidents_ui import inbox\nst.session_state.approver='Lee'\ninbox()",
+            default_timeout=15,
+        ).run()
         app.button(key=f"accept_{number}").click().run()
         self.assertEqual(incidents.tickets("inbox")[0]["status"], "처리 중")
         app.text_input[0].input("selector 수정 후 확인")

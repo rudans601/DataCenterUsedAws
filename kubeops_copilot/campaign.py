@@ -47,6 +47,8 @@ def campaign_plan(seed, mix=None, include_replay=False, completed=()):
     candidates = dict(CANDIDATES)
     if include_replay:
         candidates["warning"] += tuple(control_replay.NAMES)
+    else:
+        candidates["warning"] = tuple(name for name in candidates["warning"] if name != "metrics-gap")
     tiers = [tier for tier in DEFAULT_MIX for _ in range(mix[tier])]
     rng.shuffle(tiers)
     cases, used = [], set()

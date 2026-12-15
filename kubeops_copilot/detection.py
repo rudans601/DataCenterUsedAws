@@ -89,7 +89,7 @@ def experiment_impact(row):
 def report_rows(directory, environment=None):
     rows = []
     for path in sorted(directory.glob("detection-*.json"), reverse=True):
-        doc = json.loads(path.read_text())
+        doc = json.loads(path.read_bytes())
         if environment and doc.get("environment", "kind") != environment:
             continue
         if doc.get("protocol") not in {LEGACY_PROTOCOL, PROTOCOL}:

@@ -5,6 +5,7 @@ from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import uuid
 
@@ -26,6 +27,15 @@ SCRIPT_FIELDS = {
     "probe-fail": [CONTAINER + "/readinessProbe/httpGet/path", CAUSE],
     "high-load": [ARGS, "/spec/replicas"], "service-broken": ["/spec/selector"],
 }
+
+
+def scenario_shell():
+    # Windows의 System32/bash.exe는 WSL을 실행하며 Windows 경로를 해석하지 못한다.
+    if os.name == "nt" and (git := shutil.which("git")):
+        git_bash = Path(git).resolve().parents[1] / "bin" / "bash.exe"
+        if git_bash.is_file():
+            return str(git_bash)
+    return "bash"
 
 
 # 평가 스레드에서만 현재 사건의 운영 API 영수증을 모은다.
@@ -148,7 +158,8 @@ def inject(case):
             env = {**os.environ, "KUBEOPS_DELAY_PROFILE": case.get("delay_profile", "standard"),
                    "KUBEOPS_LAB_QPS": str(case.get("qps", 2000))}
             try:
-                subprocess.run(["bash", str(ROOT / "scenarios" / name / "inject.sh")], env=env, check=True, timeout=60)
+                script = ROOT / "scenarios" / name / "inject.sh"
+                subprocess.run([scenario_shell(), script.as_posix()], env=env, check=True, timeout=60)
             except subprocess.SubprocessError as exc:
                 if name != "normal":
                     record_control("write", f"{ns}/{target}", "timeout" if isinstance(exc, subprocess.TimeoutExpired) else "error")

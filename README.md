@@ -103,6 +103,31 @@ uv run --no-sync --python 3.11 python eval/single_detection.py --case batch --se
 uv run --no-sync --python 3.11 python -m unittest discover -s tests -v
 ```
 
+### 로컬 런북 비교
+
+전용 kind에서 상황 생성기의 **등급 비율별 100회 평가**를 선택하고 진단을 끈 채 수집합니다. 기본 계획은 정상 35건, 주의 45건, 장애 15건, 중대 장애 5건입니다. 모든 사건에 앱 로그와 요청 지표를 제공합니다. 실제 모니터링 수집을 중지하는 `metrics-gap`은 개별 실험과 14종 묶음에 포함합니다.
+
+```bash
+export KUBEOPS_WEB_TARGET=kind KUBEOPS_LOCAL_LAB=1 KUBEOPS_EKS_LAB=0
+uv run python eval/single_detection.py --case campaign --seed 42 --plan
+uv run python eval/single_detection.py --case campaign --seed 42 --fixtures-only
+```
+
+수집한 파일을 **혼동행렬 → 저장된 관측 재판정 · 런북 비교**에서 선택합니다. CLI에서는 아래 경로를 실행기가 출력한 파일명으로 바꿉니다. `--plan`으로 실측 등급별 분할을 먼저 확인할 수 있습니다.
+
+```bash
+report=eval/results/detection-YYYYMMDD-HHMMSS-ffffff.json
+uv run python eval/runbook_study.py --report "$report" --seeds 42 43 44 --plan
+uv run python eval/runbook_study.py --report "$report" --seeds 42 43 44
+uv run python eval/runbook_study.py --report "$report" --replay off
+uv run python eval/runbook_study.py --report "$report" --replay v0
+```
+
+- 분할 시드마다 유효 사건의 70%를 [초기 런북](knowledge/runbooks/v0/service-impact.md)으로 판정합니다. 오탐·미탐·보류·등급 오분류에 해당하는 확인 절차를 추가하고 근거 회차를 기록합니다. 오류가 없으면 v0을 유지합니다.
+- 남은 30%의 최초 관측을 런북 없음, v0, 개선 런북에 동일하게 제공합니다. 모델과 질문은 고정합니다. 각 조건에는 지정한 문서만 제공하며, 채점기는 저장된 HTTP 묶음과 실측 등급을 사용합니다. 재측정과 실행은 생략합니다. 자동 복구와 승인은 기존 단일 실험에서 검증합니다.
+- 100건 기준 시드당 모델 판정은 160회입니다. 미완료·단서 제한·수집 공백 실험은 비교에서 제외하고 집계합니다. 단일 조건 재판정은 개별 사건 보고서도 지원합니다.
+- 결과는 `eval/comparisons/kind-study-*.json`에 저장합니다. 같은 보고서와 설정으로 중단된 비교를 재실행하면 완료한 판정을 재사용합니다. 각 시드의 분할·런북·근거 해시·혼동행렬과 등급 정확도를 확인할 수 있습니다.
+
 ## 코드 안내
 
 | 경로 | 역할 |

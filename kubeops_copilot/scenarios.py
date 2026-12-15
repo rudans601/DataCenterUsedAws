@@ -92,6 +92,9 @@ def single_plan(seed, include_replay=False):
             "replicas": rng.choice([2, 3] if name == "maintenance" else [1, 2, 3]),
             "recovery": recovery,
         }
+        if not include_replay:
+            # 기존 시드의 나머지 조건과 EKS 재개 계획을 보존한다.
+            case["conditions"]["visibility"] = "all"
     if include_replay:
         order = random.Random(f"control-order-v1/{seed}")
         for name in control_replay.NAMES:
