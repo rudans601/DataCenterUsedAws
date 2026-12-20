@@ -25,7 +25,7 @@ from app.web_target import configure
 
 EKS = configure()
 
-from app import eks_inventory
+from app import eks_inventory, team_ui
 from app.incidents_ui import demo_app, inbox, show_timeline
 from kubeops_copilot import incidents
 from app.scenario_ui import RESULTS, render as render_scenarios
@@ -93,6 +93,8 @@ with st.sidebar:
             st.caption("저장된 AWS 실측 결과는 아래에서 확인할 수 있습니다.")
 
 if EKS and not os.getenv("KUBEOPS_EKS_VERIFIED_ENDPOINT"):
+    team_ui.render()
+    st.divider()
     st.header("EKS 실측 기록")
     st.info("실시간 조회는 전용 클러스터 연결 후 사용할 수 있습니다.")
     render_detection(RESULTS)
@@ -267,9 +269,11 @@ def run_question(question: str) -> None:
 
 
 # ---------------------------------------------------------------- 탭
-tab_chat, tab_scenarios, tab_matrix, tab_cluster, tab_actions = st.tabs(
-    ["Copilot", "상황 생성기", "혼동행렬", "EKS · EC2 현황" if EKS else "클러스터 현황", "조치"]
+tab_team, tab_chat, tab_scenarios, tab_matrix, tab_cluster, tab_actions = st.tabs(
+    ["협업 진단", "Copilot", "상황 생성기", "혼동행렬", "EKS · EC2 현황" if EKS else "클러스터 현황", "조치"]
 )
+with tab_team:
+    team_ui.render(live=True)
 with tab_cluster:
     tab_overview, tab_operations, tab_history = st.tabs(["현황", "상세 모니터링 (Grafana)", "조치 이력"])
 with tab_actions:

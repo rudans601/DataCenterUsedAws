@@ -121,6 +121,8 @@ def search(query: str, signals: list[str] | None = None, k_runbooks: int = 3, k_
         return [name.strip() for name in names if name.strip().casefold() in observed_events]
 
     def ranked(kind: str, k: int):
+        if k <= 0:
+            return []
         # 이벤트 일치는 유사도 상위 후보 밖의 런북에서도 확인한다.
         limit = len(store.store) if kind == "runbooks" and observed_events else max(k * 3, 6)
         hits = store.similarity_search_with_score(query, k=limit, filter=lambda d: d.metadata["kind"] == kind)
