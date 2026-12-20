@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 import streamlit as st
 
 from app.observation_ui import replay_upload, show_saved
-from app import runbook_ui
+from app import public_evaluation, runbook_ui
 
 from app.incidents_ui import show_timeline
 from app.scenario_ui import lab_busy, run_local
@@ -226,7 +226,6 @@ def show_tier_metrics(rows):
 
 
 def show_request_safety(directory):
-    st.markdown("### 조치 요청 차단 평가")
     env = "eks" if os.getenv("KUBEOPS_EKS_LAB") == "1" else "kind"
     runs = {path: r for path, r in request_safety.reports(directory) if r.get("environment", "kind") == env}
     if not runs:
@@ -259,18 +258,23 @@ def show_request_safety(directory):
                        "결과": labels[r["actual"]], "사유": r["reason"]} for r in rows], hide_index=True)
 
 
-def render(directory):
+def render(directory, preferred=None):
     if os.getenv("KUBEOPS_EKS_LAB") == "1":
         replay_upload()
     st.button("평가 기록 새로고침", key="cm_refresh")
-    show_request_safety(directory)
+    with st.expander("조치 요청 차단 평가"):
+        show_request_safety(directory)
     st.subheader("서비스 장애 탐지 혼동행렬")
     env = "eks" if os.getenv("KUBEOPS_EKS_LAB") == "1" else "kind"
     st.caption(f"{env.upper()} demo/api의 단일 실험 1회가 1건입니다. 행은 독립 HTTP 실측 정답, 열은 에이전트 판정입니다.")
     all_rows = report_rows(directory, environment=env)
+    if env == "eks" and not all_rows and public_evaluation.CSV.is_file():
+        public_evaluation.render_matrices()
+        return
     if env == "kind":
         runbook_ui.render(directory, all_rows)
-    protocol = st.radio("평가 버전", [PROTOCOL, LEGACY_PROTOCOL], horizontal=True,
+    target = next((r for r in all_rows if r["report"] == preferred), {})
+    protocol = st.radio("평가 버전", [PROTOCOL, LEGACY_PROTOCOL], horizontal=True, index=int(target.get("protocol") == LEGACY_PROTOCOL),
                         format_func=lambda v: "탐지·조치·복구" if v == PROTOCOL else "기존 탐지 기록")
     rows = [r for r in all_rows if r["protocol"] == protocol]
     if not rows:
@@ -282,13 +286,16 @@ def render(directory):
                     row.get("corpus_revision") or "초기", row.get("workload_reference_version") or "워크로드 채점 버전 미기록",
                     "동일 HTTP 관측" if row.get("http_observation_version") == "shared-http-v1" else "기존 별도 HTTP 관측")
         versions = list(dict.fromkeys(version_key(r) for r in rows))
-        version = st.selectbox("런북·프롬프트·문서·채점·관측 버전", versions, format_func=lambda v: " · ".join(v))
+        initial = versions.index(version_key(target)) if target.get("protocol") == protocol else 0
+        version = st.selectbox("런북·프롬프트·문서·채점·관측 버전", versions, index=initial,
+                               format_func=lambda v: " · ".join(v))
         rows = [r for r in rows if version_key(r) == version]
     a, b, c, run_filter = st.columns(4)
     case = a.selectbox("상황 유형", ["전체", *NAMES], format_func=lambda v: NAMES.get(v, v), key="cm_case")
     seed = b.selectbox("평가 시드", ["전체", *sorted({r["seed"] for r in rows})], key="cm_seed")
     model = c.selectbox("판정 모델", ["전체", *sorted({r["model"] for r in rows})], key="cm_model")
-    report = run_filter.selectbox("실행 기록", ["전체", *dict.fromkeys(r["report"] for r in rows)],
+    options = ["전체", *dict.fromkeys(r["report"] for r in rows)]
+    report = run_filter.selectbox("실행 기록", options, index=options.index(preferred) if preferred in options else 0,
                                   format_func=lambda s: s.removeprefix("detection-").removesuffix(".json"), key="cm_run")
     selected = [r for r in rows if (report == "전체" or r["report"] == report) and (case == "전체" or r["case"] == case) and
                 (seed == "전체" or r["seed"] == seed) and (model == "전체" or r["model"] == model)]

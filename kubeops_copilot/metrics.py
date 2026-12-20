@@ -83,3 +83,21 @@ def describe(m: dict) -> str:
         f"CPU 스로틀링 {_f(m.get('throttle_ratio'), '.0f', 100, '%')}, "
         f"메모리 최대 {_f(m.get('mem_mb'), '.0f', suffix='MB')} (limit 대비 {_f(m.get('mem_util'), '.0f', 100, '%')})"
     )
+
+
+def range_series(promql: str, end: int, minutes: int, step: int) -> list[tuple[int, float | None]]:
+    """A single dashboard time series, retaining missing samples as gaps."""
+    if not 1 <= minutes <= 1440 or step <= 0 or minutes * 60 // step > 300:
+        raise ValueError("지원하지 않는 모니터링 구간입니다.")
+    start = end - 60 * minutes
+    try:
+        response = requests.get(f"{settings.prometheus_url}/api/v1/query_range",
+                                params={"query": promql, "start": start, "end": end, "step": step}, timeout=5)
+        response.raise_for_status()
+        result = response.json()["data"]["result"]
+        if len(result) != 1:
+            return []
+        series = {int(t): float(v) for t, v in result[0]["values"] if math.isfinite(float(v))}
+    except (requests.RequestException, ValueError, TypeError, KeyError, IndexError, OverflowError):
+        return []
+    return [(t, series.get(t)) for t in range(start, end + 1, step)]

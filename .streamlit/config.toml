@@ -7,3 +7,11 @@ address = "127.0.0.1"
 
 [client]
 showErrorDetails = "none"
+toolbarMode = "minimal"
+
+[theme]
+base = "light"
+primaryColor = "#245fe7"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f4f6fa"
+textColor = "#192331"

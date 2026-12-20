@@ -25,18 +25,18 @@ from app.web_target import configure
 
 EKS = configure()
 
-from app import eks_inventory
+from app import eks_inventory, team_ui, dashboard_ui, operations_ui
+from app.console_style import theme, heading
 from app.incidents_ui import demo_app, inbox, show_timeline
 from kubeops_copilot import incidents
-from app.scenario_ui import RESULTS, render as render_scenarios
-from app.operations_ui import render as render_operations
+from app.scenario_ui import RESULTS, live_experiment, render as render_scenarios
 from app.detection_ui import render as render_detection
 from kubeops_copilot import audit, graph, k8s_tools, metrics, rag  # noqa: E402
 from kubeops_copilot.config import policy, settings  # noqa: E402
-from kubeops_copilot.llm import is_configured
 from kubeops_copilot.triage import IMPACTS, ROUTES  # noqa: E402
 
-st.set_page_config(page_title="KubeOps Copilot", page_icon="☸️", layout="wide")
+st.set_page_config(page_title="KubeOps Copilot", page_icon=":material/monitoring:", layout="wide")
+theme()
 
 SEVERITY = {"critical": "🔴 심각", "warning": "🟠 주의", "info": "🟢 정상"}
 STATUS = {
@@ -69,11 +69,12 @@ st.session_state.setdefault("turns", [])
 def connection_status() -> dict:
     out = {}
     try:
-        out["k8s"] = (True, f"Deployment {len(k8s_tools.list_deployments(settings.namespace))}개")
+        k8s_tools.list_deployments(settings.namespace)
+        out["k8s"] = True
     except Exception:  # noqa: BLE001
-        out["k8s"] = (False, "에이전트 kubeconfig와 토큰 만료 여부를 확인하세요.")
-    out["prom"] = (metrics.is_up(), settings.prometheus_url)
-    out["llm"] = (is_configured(), settings.llm_model)
+        out["k8s"] = False
+    out["prom"] = metrics.is_up()
+    out["grafana"] = operations_ui.grafana_up()
     return out
 
 
@@ -82,29 +83,7 @@ def worker_inventory():
     return eks_inventory.inventory()
 
 
-with st.sidebar:
-    st.title("☸️ KubeOps Copilot")
-    st.caption("데이터 센터 Kubernetes 통합 운영 지원 AI Agent")
-    if EKS:
-        st.subheader("AWS 서울 · EKS")
-        st.code(eks_inventory.CLUSTER)
-        if not os.getenv("KUBEOPS_EKS_VERIFIED_ENDPOINT"):
-            st.warning("EKS 실시간 연결을 기다리고 있습니다.")
-            st.caption("저장된 AWS 실측 결과는 아래에서 확인할 수 있습니다.")
-
-if EKS and not os.getenv("KUBEOPS_EKS_VERIFIED_ENDPOINT"):
-    st.header("EKS 실측 기록")
-    st.info("실시간 조회는 전용 클러스터 연결 후 사용할 수 있습니다.")
-    render_detection(RESULTS)
-    st.stop()
-
-
-with st.sidebar:
-    status = connection_status()
-    for key, label in [("k8s", "Kubernetes"), ("prom", "Prometheus"), ("llm", settings.llm_provider)]:
-        ok, detail = status[key]
-        st.text(f"{'🟢' if ok else '🔴'} {label} · {detail}")
-    st.divider()
+def policy_controls():
     st.text_input("승인자 이름", key="approver", value="운영자")
     st.markdown("**승인 후 실행 범위**")
     for action in sorted(policy.allowed_actions):
@@ -123,12 +102,15 @@ with st.sidebar:
             st.markdown("**제한 자동 조치**  \n로컬 demo/api의 지속 부하에 +1 증설, 또는 기존 버전이 정상인 실패 리비전 롤백. 전용 절차의 조건을 실행 직전 다시 확인합니다.")
         st.markdown("**운영자 승인 후 실행**  \n허용된 변경의 대상, 근거, 영향과 위험을 제시하고 승인을 기다립니다.")
         st.markdown("**사람이 직접 처리**  \n비용 발생 가능성, 권한 밖 변경, 근거 부족, 복구 미확인 시 티켓을 발급합니다. 운영자가 접수해 조치와 결과를 기록합니다.")
+
+
+def questions():
     st.markdown("**예시 질문**")
     for q in EXAMPLES:
-        if st.button(q, use_container_width=True, key=f"ex-{q}"):
+        if st.button(q, width="stretch", key=f"ex-{q}"):
             st.session_state["queued_question"] = q
     st.divider()
-    if st.button("운영 문서 다시 색인", use_container_width=True):
+    if st.button("운영 문서 다시 색인", width="stretch"):
         with st.spinner("색인 중..."):
             store = rag.get_store(force=True)
         st.success(f"문서 {len(store.store)}개 색인 완료")
@@ -165,7 +147,7 @@ def render_result(turn: dict) -> None:
 
     show_triage(res.get("triage"))
     if ticket := (res.get("triage") or {}).get("ticket_id"):
-        st.info(f"운영자 티켓 #{ticket} · 조치 → 티켓·알림에서 확인하세요.")
+        st.info(f"운영자 티켓 #{ticket} · 티켓 및 조치에서 확인하세요.")
     with st.expander("단계별 처리 기록"):
         show_timeline(incidents.timeline(tid))
     if a.get("citation_source"):
@@ -183,7 +165,7 @@ def render_result(turn: dict) -> None:
              "대상": e["target"], "제목": e["title"], "내용": e["detail"]}
             for e in res.get("evidence", [])
         ])
-        st.dataframe(ev, hide_index=True, use_container_width=True,
+        st.dataframe(ev, hide_index=True, width="stretch",
                      column_config={"내용": st.column_config.TextColumn(width="large")})
 
     docs = [d for d in res.get("docs", []) if d.get("content")]
@@ -230,7 +212,7 @@ def render_result(turn: dict) -> None:
         verdict = {"success": "성공", "partial": "부분 개선", "failed": "실패", "unknown": "검증 불가"}.get(v["verdict"], v["verdict"])
         st.markdown(f"#### 결과 검증: {verdict}")
         st.caption(v.get("summary", ""))
-        st.dataframe(pd.DataFrame(v["rows"]), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame(v["rows"]), hide_index=True, width="stretch")
     if res.get("status") in RUN_STATUS:
         st.caption(f"처리 상태: {RUN_STATUS[res['status']]} · 이력 #{res.get('case_id', '-')}")
 
@@ -266,28 +248,9 @@ def run_question(question: str) -> None:
     st.rerun()
 
 
-# ---------------------------------------------------------------- 탭
-tab_chat, tab_scenarios, tab_matrix, tab_cluster, tab_actions = st.tabs(
-    ["Copilot", "상황 생성기", "혼동행렬", "EKS · EC2 현황" if EKS else "클러스터 현황", "조치"]
-)
-with tab_cluster:
-    tab_overview, tab_operations, tab_history = st.tabs(["현황", "상세 모니터링 (Grafana)", "조치 이력"])
-with tab_actions:
-    tab_demo, tab_inbox = st.tabs(["데모 앱", "티켓·알림"])
-
-with tab_demo:
-    demo_app()
-
-with tab_inbox:
-    inbox()
-
-with tab_scenarios:
-    render_scenarios()
-
-with tab_matrix:
-    render_detection(RESULTS)
-
-with tab_chat:
+def chat():
+    with st.expander("예시 질문과 운영 문서"):
+        questions()
     if not st.session_state["turns"]:
         st.info("운영 상태, 응답 지연, 자원 증설 필요성, 장애 원인을 자연어로 물어보세요. "
                 "에이전트가 런북을 찾아 관찰·자동 조치·승인 요청·사람 인계를 판단해요.")
@@ -302,7 +265,7 @@ with tab_chat:
         try:
             run_question(question)
         except Exception as exc:
-            st.error(f"에이전트 처리를 마치지 못했습니다 ({type(exc).__name__}). 조치 → 티켓·알림에서 확인하세요.")
+            st.error(f"에이전트 처리를 마치지 못했습니다 ({type(exc).__name__}). 티켓 및 조치에서 확인하세요.")
 
 @st.fragment(run_every="30s" if EKS else None)
 def render_overview():
@@ -310,7 +273,7 @@ def render_overview():
         checked = datetime.now(ZoneInfo("Asia/Seoul")).strftime("%H:%M:%S")
         st.caption(f"최근 조회 {checked} KST · 30초마다 갱신")
     if st.button("새로고침"):
-        st.cache_data.clear()
+        refresh()
         st.rerun()
     if EKS:
         st.subheader("EC2 워커")
@@ -332,7 +295,7 @@ def render_overview():
             "이름": d["name"], "Ready": f"{d['ready']}/{d['desired']}", "갱신": d["updated"], "리비전": d["revision"],
             "change-cause": d["change_cause"], "이미지": d["image"], "인자": " ".join(d["args"]),
             "limit": f"cpu {d['cpu_limit']} / mem {d['memory_limit']}", "롤아웃": d["progressing"],
-        } for d in deps]), hide_index=True, use_container_width=True)
+        } for d in deps]), hide_index=True, width="stretch")
 
         st.subheader("메트릭 (최근 2분)")
         rows = []
@@ -342,19 +305,19 @@ def render_overview():
             rows.append({"이름": d["name"], "요청(req/s)": fmt(m["rps"]), "5xx(%)": fmt(m["error_ratio"], 100),
                          "p95(ms)": fmt(m["p95_ms"], 1, ".0f"), "CPU(limit 대비 %)": fmt(m["cpu_util"], 100, ".0f"),
                          "스로틀링(%)": fmt(m["throttle_ratio"], 100, ".0f"), "메모리(MB)": fmt(m["mem_mb"], 1, ".0f")})
-        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
         st.subheader("Pod")
         st.dataframe(pd.DataFrame([{
             "이름": p["name"], "상태": p["reason"] or p["state"], "Ready": p["ready"], "재시작": p["restarts"],
             "마지막 종료": p["last_termination"], "리비전": p["revision"], "노드": p["node"], "생성": p["age"],
-        } for p in k8s_tools.list_pods(ns)]), hide_index=True, use_container_width=True)
+        } for p in k8s_tools.list_pods(ns)]), hide_index=True, width="stretch")
 
         st.subheader("Service")
         st.dataframe(pd.DataFrame([{
             "이름": s["name"], "타입": s["type"], "selector": str(s["selector"]), "포트": ", ".join(s["ports"]),
             "일치 Pod": s["matching_pods"], "Ready 엔드포인트": s["ready_endpoints"],
-        } for s in k8s_tools.service_status(ns)]), hide_index=True, use_container_width=True)
+        } for s in k8s_tools.service_status(ns)]), hide_index=True, width="stretch")
     except Exception as e:  # noqa: BLE001
         if EKS:
             st.warning("EKS의 워크로드를 조회하지 못했습니다. AWS 로그인과 클러스터 연결 상태를 확인하세요.")
@@ -362,10 +325,7 @@ def render_overview():
             st.error(f"클러스터 정보를 가져오지 못했어요: {e}")
 
 
-with tab_overview:
-    render_overview()
-
-with tab_history:
+def history():
     cases = audit.list_cases(200)
     if not cases:
         st.info("아직 이력이 없어요.")
@@ -375,7 +335,7 @@ with tab_history:
             "action": "조치", "target": "대상", "approver": "승인자", "verdict": "검증", "analysis_seconds": "분석(초)"})
         df["처리"] = df["처리"].map(lambda s: RUN_STATUS.get(s, s))
         df["원인 분류"] = df["원인 분류"].map(lambda s: CATEGORY.get(s, s))
-        st.dataframe(df, hide_index=True, use_container_width=True)
+        st.dataframe(df, hide_index=True, width="stretch")
         pick = st.selectbox("자세히 볼 이력", [c["id"] for c in cases], format_func=lambda i: f"#{i}")
         case = audit.get_case(pick)
         if case:
@@ -383,7 +343,85 @@ with tab_history:
             st.markdown(case["payload"].get("answer") or "")
             v = case["payload"].get("verification") or {}
             if v.get("rows"):
-                st.dataframe(pd.DataFrame(v["rows"]), hide_index=True, use_container_width=True)
+                st.dataframe(pd.DataFrame(v["rows"]), hide_index=True, width="stretch")
 
-with tab_operations:
-    render_operations(RESULTS)
+
+def refresh():
+    connection_status.clear()
+    worker_inventory.clear()
+
+
+def main():
+    env = "eks" if EKS else "kind"
+    verified = not EKS or bool(os.getenv("KUBEOPS_EKS_VERIFIED_ENDPOINT"))
+    status = connection_status() if verified else {}
+    live = verified and status["k8s"]
+    prom = verified and status["prom"]
+    grafana = verified and status["grafana"]
+    page = dashboard_ui.sidebar(EKS, live, prom, grafana)
+    if verified:
+        with st.sidebar.expander("승인자 및 운영 정책"):
+            policy_controls()
+    if "lab_run" in st.session_state and page != "lab":
+        live_experiment()
+    if page in ("home", "prom") or (page == "cluster" and not verified) or (page == "grafana" and not grafana):
+        reports = dashboard_ui.archive(RESULTS, env)
+        can_stream = (page == "home" and (prom or live)) or (page == "prom" and prom)
+        selected = dashboard_ui.toolbar(env, reports, can_stream, refresh)
+        if selected == "now":
+            if prom:
+                operations_ui.live(prom_only=page == "prom")
+            else:
+                st.warning("Prometheus에 연결할 수 없어 클러스터 현황을 표시합니다.")
+                render_overview()
+        elif selected:
+            dashboard_ui.render_archive(reports[selected], page)
+        else:
+            dashboard_ui.empty_archive(env, page)
+        if page == "grafana":
+            operations_ui.queries()
+    elif page == "grafana":
+        operations_ui.render(RESULTS)
+    elif page == "team":
+        team_ui.render(live=live)
+    elif page == "lab":
+        heading("상황 생성기", "시드로 실험 조건을 만들고 실행 전에 확인합니다.")
+        render_scenarios()
+    elif page == "matrix":
+        heading("혼동행렬", "저장된 평가 기록에서 실제 기준과 에이전트 판단을 비교합니다.")
+        render_detection(RESULTS, preferred=st.session_state.get("dataset"))
+    elif page == "history":
+        heading("조치 이력", "최근 200건 · 질문, 승인, 실행 결과와 검증 기록")
+        history()
+    elif page == "actions":
+        heading("티켓 및 조치")
+        if verified:
+            if st.radio("업무 선택", ["티켓·알림", "데모 앱"], horizontal=True, label_visibility="collapsed") == "데모 앱":
+                demo_app()
+            else:
+                inbox()
+        else:
+            st.caption("클러스터 미연결 · 저장된 운영 티켓만 조회할 수 있습니다.")
+            tickets = incidents.tickets()
+            if not tickets:
+                st.info("표시할 티켓이 없습니다.")
+            for ticket in tickets:
+                with st.expander(f'#{ticket["id"]} · {ticket["kind"]} · {ticket["status"]}'):
+                    st.text(ticket["reason"])
+                    show_timeline(incidents.timeline(ticket["incident"]))
+    elif page == "cluster" and verified:
+        heading("EKS · EC2 현황" if EKS else "클러스터 현황")
+        render_overview()
+    elif page == "chat" and live:
+        heading("Copilot", "실시간 운영 질의 · 변경 전 승인자와 허용 범위를 확인하세요.")
+        chat()
+    else:
+        heading("Copilot")
+        st.info("실시간 클러스터 연결이 필요합니다. 저장 기록이나 예시 사건은 협업 진단에서 검토하세요.")
+        if EKS:
+            st.caption("실습 클러스터와 모니터링 설정을 준비한 후 전용 명령으로 콘솔을 다시 시작하세요.")
+            st.code("./scripts/eks-lab.sh web", language="bash")
+        st.button("협업 진단 열기", on_click=dashboard_ui.go, args=("team",))
+
+
+main()

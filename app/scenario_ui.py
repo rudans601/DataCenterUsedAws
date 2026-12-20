@@ -185,8 +185,10 @@ def live_experiment():
 
 
 def render():
-    st.subheader("로그 제너레이터")
     eks = os.getenv("KUBEOPS_EKS_LAB") == "1"
+    connected = not eks or bool(os.getenv("KUBEOPS_EKS_VERIFIED_ENDPOINT"))
+    if not connected:
+        st.caption("EKS 미연결 · 계획 미리보기만 가능합니다.")
     names = EKS_NAMES if eks else NAMES
     batch_title = f"단일 {len(names)}종 평가 묶음"
     c1, c2, c3 = st.columns([3, 2, 1])
@@ -231,7 +233,7 @@ def render():
         saved_seed, case = generated
         name = case["case"]
         lab_enabled = os.getenv("KUBEOPS_LOCAL_LAB") == "1" or os.getenv("KUBEOPS_EKS_LAB") == "1"
-        local = lab_enabled and st.get_option("server.address") in {"127.0.0.1", "localhost", "::1"}
+        local = connected and lab_enabled and st.get_option("server.address") in {"127.0.0.1", "localhost", "::1"}
         batch = name == "batch"
         if name == "campaign":
             st.markdown("#### 등급 비율별 100회 평가")
