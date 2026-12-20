@@ -132,7 +132,14 @@ def confirmed(sample, name):
 def wait_sample(name, context=None, timeout=210):
     deadline = time.monotonic() + timeout
     while True:
-        sample = observe(context)
+        # 관측 Pod 기록을 잠시 못 읽어도(부하 직후 지연 등) 같은 제한 시간 안에서 다시 확인한다. 판정 기준은 그대로다.
+        try:
+            sample = observe(context)
+        except RuntimeError as exc:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"{name} 실측 조건 시간초과: {exc}") from exc
+            time.sleep(4)
+            continue
         if confirmed(sample, name):
             return sample
         if time.monotonic() >= deadline:

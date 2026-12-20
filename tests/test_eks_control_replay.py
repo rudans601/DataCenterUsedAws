@@ -37,10 +37,8 @@ class ControlReplayTests(unittest.TestCase):
         eks = single_plan(42, True)
         self.assertEqual(18, len({c["case"] for c in eks}))
         workloads = [c for c in eks if "mode" not in c]
-        self.assertEqual({c["conditions"]["visibility"] for c in workloads},
-                         {"all", "no_app_logs", "no_request_metrics"})
-        self.assertEqual(local, [{**c, "conditions": {**c["conditions"], "visibility": "all"}}
-                                 for c in workloads])
+        self.assertEqual({c["conditions"]["visibility"] for c in workloads}, {"all"})
+        self.assertEqual(local, workloads)
         self.assertEqual(eks, single_plan(42, True))
         campaign = campaign_plan(42, include_replay=True)
         self.assertEqual(Counter(c["target_tier"] for c in campaign), dict(healthy=35, warning=45, degraded=15, critical=5))

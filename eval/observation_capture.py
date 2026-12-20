@@ -39,7 +39,8 @@ def current_client(after=None):
                     and item["cluster"] == os.environ["KUBEOPS_EKS_CREATED_AT"]
                     and item["source"] == "traffic/http-observer" and item["target"] == "demo/api"):
                 return item
-        if after is None or time.monotonic() >= until:
+        # 한 번 읽은 기록이 조건에 맞지 않아도(맥·노드 시계 차, 전송 지연) 16초 동안 다시 읽는다. 합격 기준은 그대로다.
+        if time.monotonic() >= until:
             break
         time.sleep(1)
     raise RuntimeError("최근 독립 HTTP 관측을 조회하지 못했습니다.")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import os
 
 from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 from langchain_openai import AzureChatOpenAI, AzureOpenAIEmbeddings, ChatOpenAI, OpenAIEmbeddings
@@ -19,6 +20,12 @@ def _azure_auth_kwargs() -> dict:
     return {"azure_ad_token_provider": get_bearer_token_provider(credential, _SCOPE)}
 
 
+def _temperature_kwargs() -> dict:
+    # gpt-6.1-terra처럼 temperature 기본값만 받는 모델은 OPENAI_TEMPERATURE=default로 값을 보내지 않는다.
+    value = os.getenv("OPENAI_TEMPERATURE", "0").strip()
+    return {} if value == "default" else {"temperature": float(value)}
+
+
 def is_configured() -> bool:
     return bool(settings.openai_api_key or settings.aoai_endpoint)
 
@@ -30,9 +37,9 @@ def chat_model() -> ChatOpenAI | AzureChatOpenAI:
             api_key=settings.openai_api_key,
             base_url=_OPENAI_API_BASE,
             model=settings.openai_chat_model,
-            temperature=0,
             max_retries=2,
             timeout=90,
+            **_temperature_kwargs(),
         )
     return AzureChatOpenAI(
         azure_endpoint=settings.aoai_endpoint,
