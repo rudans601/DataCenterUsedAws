@@ -18,7 +18,7 @@ python -m streamlit run streamlit_app.py
 uv를 사용하는 경우 `uv sync --locked --python 3.11` 후 `uv run --no-sync --python 3.11 streamlit run streamlit_app.py`로 실행합니다.
 
 1. [로컬 화면](http://127.0.0.1:8501)에서 **새 Pod 배치 대기**를 선택합니다. 모델 설정 없이도 HTTP 규칙 판정과 관측 자료를 확인할 수 있습니다.
-2. **AI 분석**에는 도구 호출을 지원하는 채팅 모델과 임베딩 모델이 필요합니다. [환경 변수 예시](.env.example)를 참고해 배포 환경의 비밀 변수 또는 로컬 `.env`에 `OPENAI_API_KEY`를 설정하고 다시 시작합니다. Azure OpenAI 사용 시 아래 [모델 연결](#모델-연결)을 참고하세요. 키를 저장소나 제출 ZIP에 포함하지 마세요.
+2. **AI 분석**에는 도구 호출을 지원하는 채팅 모델과 임베딩 모델이 필요합니다. AI Talent Lab에서는 아래 [수업용 Azure 설정](#모델-연결)을 자동으로 읽습니다. 로컬에서는 [환경 변수 예시](.env.example)를 참고해 OpenAI 또는 Azure OpenAI를 설정하세요. 키를 저장소나 제출 ZIP에 포함하지 마세요.
 3. **사건 분석**으로 “요청은 성공하는데 배포가 왜 멈췄어?”를 묻고 “누가 어떤 지표를 확인해야 해?”라고 이어서 질문합니다. 관측·진단·대응·검토 에이전트가 협업한 결과와 근거를 열어 보고 인계 보고서를 내려받습니다.
 4. 실제 기록은 **평가 파일**에서 `detection-*.json`의 회차를 선택합니다. 20MB 이하, 최대 100건까지 지원합니다. 예시 JSON을 내려받아 같은 형식으로 한 사건을 구성할 수도 있습니다.
 
@@ -76,7 +76,9 @@ cp -n .env.example .env
 
 ### 모델 연결
 
-[환경 변수 예시](.env.example)를 참고해 `.env`를 설정합니다.
+AI Talent Lab에서는 프로젝트의 `streamlit_app.py`를 열고 **Streamlit 실행**을 누릅니다. 수업 환경의 `AOAI_ENDPOINT`, `AOAI_API_KEY`, `AOAI_DEPLOY_GPT41_MINI`, `AOAI_DEPLOY_EMBED_3_SMALL`을 함께 사용합니다. 네 값 중 하나라도 빠지면 관측 화면만 열립니다. API 버전은 `AOAI_API_VERSION`을 따르며 기본값은 `2024-10-21`입니다.
+
+개인 OpenAI 키가 있으면 OpenAI가 먼저 선택됩니다. 일반 Azure 주소를 지정하면 수업용 키와 배포 이름은 사용하지 않습니다. 로컬 설정은 [환경 변수 예시](.env.example)를 참고하세요.
 
 | 설정 | 용도 |
 | --- | --- |

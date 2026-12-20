@@ -4,7 +4,6 @@ from __future__ import annotations
 from functools import lru_cache
 import os
 
-from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 from langchain_openai import AzureChatOpenAI, AzureOpenAIEmbeddings, ChatOpenAI, OpenAIEmbeddings
 
 from .config import settings
@@ -16,6 +15,9 @@ _OPENAI_API_BASE = "https://api.openai.com/v1"
 def _azure_auth_kwargs() -> dict:
     if settings.aoai_api_key:
         return {"api_key": settings.aoai_api_key}
+    # 실습 IDE는 API 키를 제공하므로 Azure 계정 로그인 모듈이 필요하지 않다.
+    from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+
     credential = DefaultAzureCredential(exclude_interactive_browser_credential=True)
     return {"azure_ad_token_provider": get_bearer_token_provider(credential, _SCOPE)}
 

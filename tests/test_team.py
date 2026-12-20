@@ -91,6 +91,23 @@ class TeamTests(unittest.TestCase):
         self.assertEqual(len(result["trace"]), 7)
         self.assertIn("용량을 다시 확인하세요", self.requests[9]["messages"][1]["content"])
 
+    def test_observation_retry_uses_field_errors_without_echoing_input(self):
+        self.calls.insert(1, ("Observation", {"facts": "private-value", "evidence_ids": ["E2"], "missing": ""}))
+        result = self.run_team()
+        retry = self.requests[2]
+        self.assertEqual([t["function"]["name"] for t in retry["tools"]], ["Observation"])
+        feedback = retry["messages"][-1]["content"]
+        self.assertNotIn("private-value", feedback)
+        self.assertEqual(json.loads(feedback)["errors"], [{"field": "missing", "type": "string_too_short"}])
+        self.assertEqual(result["observation"]["missing"], "없음")
+
+    def test_invalid_output_stops_at_step_limit(self):
+        self.calls[1:] = [("Observation", {})] * team.MAX_STEPS
+        with self.assertRaisesRegex(team.ReviewError, "관측 단계"):
+            self.run_team()
+        self.assertEqual(len(self.requests), team.MAX_STEPS)
+        self.assertEqual(self.memory.search(("review",)), [])
+
     def test_repeated_rejection_stops_without_remembering(self):
         self.calls = script(False, False)
         with self.assertRaises(team.ReviewError):

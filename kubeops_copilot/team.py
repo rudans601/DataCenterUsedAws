@@ -22,9 +22,9 @@ class Handoff(BaseModel):
 
 class Observation(Handoff):
     """관측 근거를 다음 담당자에게 전달한다."""
-    facts: str
-    evidence_ids: list[str] = Field(min_length=1)
-    missing: str
+    facts: str = Field(min_length=1, description="HTTP와 Kubernetes에서 확인한 사실을 한 문자열로 요약")
+    evidence_ids: list[str] = Field(min_length=1, description="조회한 관측 자료의 E번호 목록")
+    missing: str = Field(min_length=1, description="추가로 필요한 정보를 한 문자열로 기재. 없으면 '없음'")
 
 
 class Diagnosis(Handoff):
@@ -72,9 +72,11 @@ COMMON = """너는 Kubernetes 서비스 demo/api의 읽기 전용 사건 검토�
 PROMPTS = {
     "observe": """관측 담당. read_evidence(group="all")로 현재 자료를 읽고 대표 HTTP 요청과 Kubernetes 상태를 분리해
 Observation에 기록한다. Running, Ready=False이면 '프로세스 실행 중, 요청 수신 준비 안 됨'으로 구분한다.
-조회되지 않은 수치를 0으로 채우지 않는다. 읽은 E번호만 사용한다.""",
+조회되지 않은 수치를 0으로 채우지 않는다. 읽은 E번호만 사용한다.
+전체를 읽었다면 같은 조회를 반복하지 말고 Observation을 호출한다. 추가로 필요한 정보가 없다면 missing에 '없음'을 쓴다.""",
     "diagnose": """원인 진단 담당. 관측 보고서와 E번호를 검토하고 search_runbooks로 증상별 절차를 찾는다.
 가설과 확인된 원인을 구분하고 Diagnosis에 D번호와 해당 본문의 정확한 문장을 인용한다.
+impact는 서비스 영향과 현재 운영 이상을 함께 반영한다. HTTP가 정상이어도 배치 실패가 지속되는지 확인한다.
 판단 예시
 - 입력 HTTP 200, 새 Pod Pending 지속 → warning, 기존 요청 정상과 배포 실패를 구분
 - 입력 과거 기동 경고, 현재 Ready 2/2, HTTP 정상, 활성 경고 없음 → healthy, 해소된 경고
@@ -104,8 +106,9 @@ def _specialist(role, context, reader, output, trace, model):
     """ReAct: model chooses an allowed read, sees its result, then reads again or submits."""
     messages = [SystemMessage(content=COMMON + "\n" + PROMPTS[role]), HumanMessage(content=_json(context))]
     observed = False
+    retry_output = False
     for step in range(MAX_STEPS):
-        choices = [reader] if step < MAX_STEPS - 1 else []
+        choices = [reader] if step < MAX_STEPS - 1 and not retry_output else []
         if observed:
             choices.append(output)
         if not choices:
@@ -123,8 +126,15 @@ def _specialist(role, context, reader, output, trace, model):
             result = reader.invoke(call["args"])
             observed = True
             trace.append({"role": role, "tool": name, "step": step + 1})
-        except ValidationError:
-            result = "입력 형식이 맞지 않습니다. 허용된 인자와 출력 형식을 다시 확인하세요."
+        except ValidationError as exc:
+            # 모델에게 원문이나 민감한 입력값을 돌려주지 않고 잘못된 필드만 알려 준다.
+            retry_output = name == output.__name__
+            result = {
+                "retry": name,
+                "errors": [{"field": ".".join(map(str, err["loc"])), "type": err["type"]}
+                           for err in exc.errors(include_input=False, include_context=False, include_url=False)],
+                "instruction": "오류가 난 항목의 형식과 빈 값을 확인한 뒤 같은 도구를 다시 호출하세요.",
+            }
         messages.extend([reply, ToolMessage(content=_json(result), tool_call_id=call["id"])])
     raise ReviewError(f"{ROLES[role]} 단계에서 유효한 결과를 얻지 못했습니다.")
 
